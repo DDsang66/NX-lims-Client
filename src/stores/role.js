@@ -32,6 +32,7 @@ import PhysicalWeight from "@/Views/Lab/PhysicalWeight.vue";
 import Nf5022DryingRate from "@/Views/Equipment/Nf5022DryingRate.vue";
 import Aatcc201DryingRate from "@/Views/Equipment/Aatcc201DryingRate.vue";
 import YarnCount from "@/Views/Equipment/YarnCount.vue";
+import Mmt from "@/Views/Equipment/Mmt.vue";
 import AbrasionResistance_RotatingDrum from "@/Views/Lab/AbrasionResistance-RotatingDrum.vue";
 import MenuManagement from "@/Views/Config/MenuManagement.vue";
 import StructureConfig from "@/Views/Config/StructureConfig.vue";
@@ -78,6 +79,7 @@ const useRoleStore = defineStore('role', {
         { path: 'AbrasionResistance_RotatingDrum', name: 'AbrasionResistance_RotatingDrum', component: AbrasionResistance_RotatingDrum, meta: { title: 'Abrasion Resistance_Rotating Drum' } },
         { path: 'DataSheetTask', name: 'DataSheetTask', component: DataSheetTask, meta: { title: 'DataSheetTask' } },
         { path: 'YarnCount', name: 'YarnCount', component: YarnCount, meta: { title: 'Yarn Count' } },
+        { path: 'Mmt', name: 'Mmt', component: Mmt, meta: { title: 'MMT Moisture Management' } },
         { path: 'DataEditor', name: 'DataEditor', component: DataEditor, meta: { title: 'DataEditor', singleton: true } },
         { path: 'LabSchedule', name: 'LabSchedule', component: LabSchedule, meta: { title: 'LabSchedule' } },
         { path: 'MoistureAnalyzer', name: 'MoistureAnalyzer', component: MoistureAnalyzer, meta: { title: 'Moisture Analyzer' } }
