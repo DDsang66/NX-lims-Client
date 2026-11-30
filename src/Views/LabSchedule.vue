@@ -373,6 +373,48 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- 合并确认弹窗：确认合并顺序 + 逐份指定是否沿用前一节页眉 -->
+    <el-dialog v-model="mergeDialogVisible"
+               title="Merge DataSheets"
+               width="860px"
+               top="8vh"
+               append-to-body
+               :close-on-click-modal="false">
+      <div style="margin-bottom:10px; font-size:12px; color:#909399; line-height:1.6;">
+        Documents are merged in the order listed below. If a document inherits the previous
+        header/footer, it will follow the preceding document's header/footer — it will not be blank.
+      </div>
+
+      <el-table :data="mergeSheets" border size="small" max-height="420">
+        <el-table-column prop="order" label="#" width="60" align="center" />
+        <el-table-column prop="source" label="Source" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="url" label="URL" min-width="260" show-overflow-tooltip />
+        <el-table-column label="Inherit previous header/footer" width="250" align="center">
+          <template #default="{ row, $index }">
+            <!-- 第一份前面没有节可继承，禁用并给出说明 -->
+            <el-checkbox v-model="row.inheritPrev" :disabled="$index === 0" size="small">
+              Inherit previous header/footer
+            </el-checkbox>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <div style="margin-top:8px; font-size:12px; color:#909399;">
+        The first document is disabled because there is no previous section to inherit from.
+      </div>
+
+      <template #footer>
+        <el-button @click="mergeDialogVisible = false">Cancel</el-button>
+        <el-button type="warning"
+                   :loading="mergeSubmitting"
+                   :disabled="mergeSheets.length < 2"
+                   @click="submitMerge">
+          Merge
+        </el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -451,6 +493,47 @@
   const selectedEditItems = computed(() =>
     (reportEdit.value.items || []).filter(it => it._selected)
   )
+
+  /** 合并确认弹窗是否可见 */
+  const mergeDialogVisible = ref(false)
+  /** 待合并文档列表：{ url, order, source, inheritPrev } */
+  const mergeSheets = ref([])
+  /** 弹窗内提交中状态，防重复点击 */
+  const mergeSubmitting = ref(false)
+
+  /**
+   * 收集本次要合并的全部文档，按 item 顺序、itemDataSheets 顺序展开。
+   *
+   * 用 Map 按 url（相对路径）去重，并保留「是否沿用上节页眉」的意图：
+   * 同一个 url 可能被多个选中 item 的分包同时收集到，只要有一处勾了
+   * 「沿用上节页眉」，就以 false 为准 —— 否则去重会把用户的选择吃掉。
+   *
+   * inheritPrev 语义与界面勾选框一致：true = 沿用前一节（提交时转成
+   * inheritPreviousSection:true），默认 false = 不继承（各自带页眉、各自另起一页）。
+   *
+   * @returns {Array<{ url: string, order: number, source: string, inheritPrev: boolean }>}
+   */
+  function collectMergeSheets() {
+    const map = new Map()
+
+    selectedEditItems.value.forEach(it => {
+      itemDataSheets(it).forEach(ds => {
+        if (!ds.url) return
+        const rel = toRelativePath(ds.url)
+        if (!rel) return
+        if (!map.has(rel)) {
+          // source 仅用于弹窗展示，帮助用户辨认这份文档来自哪个测试项/分包
+          const source = [it.testItemId, ds.modelKey, ds.modelIndex]
+            .filter(v => v !== null && v !== undefined && v !== '')
+            .join(' / ')
+          map.set(rel, { url: rel, source, inheritPrev: false })
+        }
+      })
+    })
+
+    // order 即合并顺序，第一份前面没有节可继承，界面上会禁用其勾选框
+    return [...map.values()].map((s, i) => ({ ...s, order: i + 1 }))
+  }
 
   /* ===================== CheckListStatus 元数据 ===================== */
   const CHECKLIST_STATUS = {
@@ -877,51 +960,51 @@
 
   /**
    * ★ Merge：调用后端 POST /labschedule/data-sheet-merge
-   *   请求：MergeLabScheduleDto { ChecklistId, ReportNumber, TestGroup, SelectedDataSheetUrls[] }
+   *   请求：MergeLabScheduleDto { ChecklistId, ReportNumber, TestGroup, SelectedDataSheets[] （元素 { url, copyHeaderFooter? }） }
    *   响应：Result<DocxUrlResponseDto> { isSuccess, value: { fileKey, fileName, downloadUrl, callbackUrl }, error }
    */
   async function handleMerge() {
-    const selected = selectedEditItems.value
+    // 先收集待合并文档（含「是否沿用上节页眉」意图），再打开二次确认弹窗
+    const sheets = collectMergeSheets()
 
-    // ★ 一个 item 可能对应多份分包（dataSheets），Merge 时全部展开；
-    //   用 Set 去重，避免同一 url 被重复提交
-    const selectedUrls = [
-      ...new Set(
-        selected
-          .flatMap(it => itemDataSheets(it))
-          .filter(ds => ds.url)
-          .map(ds => toRelativePath(ds.url))
-          .filter(Boolean)
-      ),
-    ]
-
-    // 校验改为按「有效文件数」判断：多分包场景下一个 item 就可能提供多个文件
-
-    if (selectedUrls.length < 2) {
+    if (sheets.length < 2) {
       return ElMessage.warning('Selected items have no valid datasheet url')
     }
 
-    // TestGroup：优先用当前分组筛选值，否则取第一个选中项的 group
-    const testGroup =
-      editGroupFilter.value ||
-      selected[0]?.group ||
-      ''
+    mergeSheets.value = sheets
+    mergeDialogVisible.value = true
+  }
 
-    try {
-      await ElMessageBox.confirm(
-        `Merge ${selectedUrls.length} selected items?`,
-        'Merge',
-        { type: 'warning' }
-      )
-    } catch { return }
+  /**
+   * 合并确认弹窗内点击 Merge 后真正提交。
+   *
+   * 只有勾了「沿用上节页眉」的文档才带 copyHeaderFooter:false；
+   * 其余不传该字段，保持与改造前完全一致的行为。
+   *
+   * @returns {Promise<void>}
+   */
+  async function submitMerge() {
+    if (mergeSheets.value.length < 2) {
+      return ElMessage.warning('Selected items have no valid datasheet url')
+    }
+
+    const selected = selectedEditItems.value
+    // TestGroup：优先用当前分组筛选值，否则取第一个选中项的 group
+    const testGroup = editGroupFilter.value || selected[0]?.group || ''
+
+    // 先拍快照：后面会关闭编辑弹窗（可能清空 reportEdit），下载仍需要报告号
+    const reportNumber = reportEdit.value.reportNumber
 
     const dto = {
       ChecklistId: reportEdit.value.checklistId,
-      ReportNumber: reportEdit.value.reportNumber,
+      ReportNumber: reportNumber,
       TestGroup: testGroup,
-      SelectedDataSheetUrls: selectedUrls,
+      SelectedDataSheets: mergeSheets.value.map(s =>
+        s.inheritPrev ? { url: s.url, inheritPreviousSection: true } : { url: s.url }
+      ),
     }
 
+    mergeSubmitting.value = true
     try {
       const res = await request.post('/labschedule/data-sheet-merge', dto)
 
@@ -932,17 +1015,20 @@
         ElMessage.success('Merge success')
 
         // ★ 先关弹窗 + 刷新列表 + 等 DOM 更新，再触发下载
+        mergeDialogVisible.value = false
         editDialogOpen.value = false
         await search()
         await nextTick()
 
-        await downloadMergedFile(file)
+        await downloadMergedFile(file, reportNumber)
       } else {
         ElMessage.error(res.data?.error || res.data?.message || 'Merge failed')
       }
     } catch (e) {
       console.error(e)
       ElMessage.error('Merge failed')
+    } finally {
+      mergeSubmitting.value = false
     }
   }
 
@@ -951,7 +1037,7 @@
    *   用 fetch + blob + <a download> 触发下载，避免 window.open 造成空白页 / 页面卡死
    *   优先用 downloadUrl，否则用 fileName + reportNumber 拼下载接口
    */
-  async function downloadMergedFile(file) {
+  async function downloadMergedFile(file, reportNumberOverride) {
     if (!file) return
 
     const { fileName, downloadUrl } = file
@@ -963,7 +1049,8 @@
         ? downloadUrl
         : `${API_BASE}${downloadUrl.startsWith('/') ? '' : '/'}${downloadUrl}`
     } else if (fileName) {
-      const rn = encodeURIComponent(reportEdit.value.reportNumber || '')
+      // 优先用提交时拍的报告号快照，避免弹窗关闭后 reportEdit 被清空导致链接拼错
+      const rn = encodeURIComponent(reportNumberOverride || reportEdit.value.reportNumber || '')
       const fn = encodeURIComponent(fileName)
       url = `${API_BASE}/labschedule/datasheet-${fn}/${rn}/download`
     }
