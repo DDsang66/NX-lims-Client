@@ -138,9 +138,9 @@ const allCompositions = ref();
 function deleteGroup(index){
   sampleGroups.value.splice(index,1)
 }
-//获取成分选项列表
+//获取成分选项列表（买家页专用接口，读 composition_new；纤维模块仍用 compositionsearch）
 async function getCompositions() {
-  allCompositions.value=(await request.get('/render/compositionsearch')).data.data
+  allCompositions.value=(await request.get('/render/buyercompositionsearch')).data.data
 }
 //修改单组样品
 function oneGroupSamplesChange() {
