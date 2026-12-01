@@ -377,14 +377,28 @@
     () => sampleSpecificDescripDoM.value?.descripGroups?.value,  // 注意加了 .value
     (newDescripGroups) => {
       console.log('descripGroups changed:', newDescripGroups);
-      if (!newDescripGroups) return;
-      // 清空之前所有 group 的 description，避免残留
-      conditionsGroups.value.forEach(g => {
-        if (g.conditions.description) delete g.conditions.description;
-      });
-      // 遍历每个 descrip group
+      // 子组件尚未就绪或数据为空时直接返回，绝不能在这里清空已有 description：
+      // regenerate 会短暂把 descripGroups 置空，全量 delete 会把已填好的测点描述全部冲掉
+      if (!newDescripGroups || !newDescripGroups.length) return;
+
+      // 1) 收集本次真正被覆盖的 sample 集合（dg.samples 可能缺失，做兜底）
+      const coveredSamples = new Set();
       newDescripGroups.forEach(dg => {
-        dg.samples.forEach(sample => {
+        (dg.samples || []).forEach(s => coveredSamples.add(s));
+      });
+
+      // 2) 只清除「当前 testPoints 全部不再被覆盖」的 group 的 description，
+      //    与 careLabel 的处理方式保持一致，避免把其他测点的数据连带删掉
+      conditionsGroups.value.forEach(group => {
+        const stillCovered = group.testPoints.some(tp => coveredSamples.has(tp));
+        if (!stillCovered && Object.prototype.hasOwnProperty.call(group.conditions, 'description')) {
+          delete group.conditions.description;
+        }
+      });
+
+      // 3) 按 sample 覆盖式写回
+      newDescripGroups.forEach(dg => {
+        (dg.samples || []).forEach(sample => {
           const group = conditionsGroups.value.find(g => g.testPoints.includes(sample));
           if (group) {
             group.conditions.description = dg.propertyTable;

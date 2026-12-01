@@ -2,7 +2,7 @@
   <div ref="allDom" class="reviewContainer">
     <!--    标题行：买家名 + Print 按钮-->
     <div class="headerRow">
-      <h3>{{ step1Dom?.buyerName ? step1Dom.buyerName : 'BuyerName' }}</h3>
+      <h3>{{ step1Ref?.buyerName || 'BuyerName' }}</h3>
     </div>
 
     <!--    悬浮的左侧步骤栏：位置固定始终可见，紧凑排列，点击滚动到对应模块中心-->
@@ -159,11 +159,6 @@ const size = 'default'
   const buyerNameDto = ref('')
   const buyerCode = ref('')
   const buyerIsIndividualTraveler = ref(false)
-const step1Dom=ref(null)
-// v-for 内用函数 ref 固定引用 Step1 组件实例（字符串 ref 在 v-for 内会收集成数组）
-function setStep1Dom(el){
-  if(el) step1Dom.value=el
-}
 //三个模块区块的 DOM（函数 ref 填充，index 0/1/2 对应 step1/2/3）
 const moduleBlocks=ref([])
 function setModuleBlock(index, el){
