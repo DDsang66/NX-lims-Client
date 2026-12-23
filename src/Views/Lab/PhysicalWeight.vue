@@ -152,16 +152,25 @@
       <!-- ==================== 右侧面板 ==================== -->
       <div class="right">
         <el-card class="info-card" shadow="hover">
-          <!-- 第一排: 试样编号 + 试样测点 -->
+          <!-- 第一排: 试样编号 + 试样测点 + 系统单 -->
           <div class="fields">
             <span class="field">试样编号
               <el-input v-model="rep1" style="width:52px" disabled/>
               <el-select v-model="rep2" style="width:76px"><el-option value="405.">405.</el-option><el-option value="441.">441.</el-option></el-select>
-              <el-select v-model="rep3" style="width:64px"><el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option><el-option :value="(twoDigitYear-1) + '.'">{{ twoDigitYear-1 }}</el-option></el-select>
+              <el-select v-model="rep3" style="width:64px"><el-option :value="(twoDigitYear + 1) + '.'">{{ twoDigitYear + 1 }}</el-option><el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option><el-option :value="(twoDigitYear-1) + '.'">{{ twoDigitYear-1 }}</el-option></el-select>
               <el-input v-model="rep4" style="width:76px" @blur="data4Blur" placeholder="序号"/>
               <el-input v-model="rep5" style="width:56px"/>
             </span>
             <span class="field">试样测点 <el-input v-model="point" placeholder="试样测点" style="width:120px" clearable/></span>
+            <span class="field">系统单
+              <el-select v-model="systemOrderNo" style="width:190px" filterable clearable
+                         placeholder="选择系统单" :loading="systemOrdersLoading"
+                         no-data-text="暂无已审系统单"
+                         @change="onSystemOrderChange" @visible-change="onSystemOrderVisibleChange">
+                <el-option v-for="o in systemOrders" :key="o.reportNumber"
+                           :label="o.reportNumber" :value="o.reportNumber"/>
+              </el-select>
+            </span>
           </div>
           <!-- 第二排: 环境温度 + 环境湿度 + 买家 -->
           <div class="fields">
@@ -217,7 +226,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, inject, onBeforeUnmount, computed, watch, nextTick } from 'vue'
+import { ref, reactive, inject, onMounted, onBeforeUnmount, computed, watch, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 // 串口数据上报：把本机串口报文实时转给其它监听终端
 import { reportSerialData } from '@/utils/terminalReport'
@@ -366,6 +375,52 @@ const data4Blur = () => {
   rep4.value = String(Number(rep4.value))
   if (rep4.value.length < 4) rep4.value = rep4.value.padStart(4, '0')
 }
+
+// ---- 系统单（新审单链路：已审完 InProgress、含克重/条重检测项的清单） ----
+const systemOrders = ref([])
+const systemOrdersLoading = ref(false)
+const systemOrderNo = ref('')
+
+async function loadSystemOrders(showError = false) {
+  if (systemOrdersLoading.value) return
+  systemOrdersLoading.value = true
+  try {
+    const res = await api.get('/PhysicalWeight/system-orders')
+    if (res.data?.isSuccess) {
+      systemOrders.value = Array.isArray(res.data.value) ? res.data.value : []
+    } else if (showError) {
+      ElMessage.error(res.data?.error || '读取系统单失败')
+    }
+  } catch (e) {
+    if (showError) ElMessage.error('读取系统单失败: ' + (e.message || e))
+  } finally {
+    systemOrdersLoading.value = false
+  }
+}
+
+function onSystemOrderVisibleChange(visible) {
+  if (visible) loadSystemOrders(true)
+}
+
+// 选中系统单后按五段式拆开回填（例：87.405.26.11111.01 → 87. / 405. / 26. / 11111 / .01）
+function onSystemOrderChange(val) {
+  if (!val) return
+  const parts = String(val).trim().split('.')
+  if (parts.length !== 5 || parts.some(p => p === '')) {
+    ElMessage.warning('系统单号格式无法拆分，请手动填写')
+    return
+  }
+  rep1.value = parts[0] + '.'
+  rep2.value = parts[1] + '.'
+  rep3.value = parts[2] + '.'
+  rep4.value = parts[3]
+  rep5.value = '.' + parts[4]
+}
+
+// 手动改了试样编号后，若与当前选中的系统单不一致，则清空下拉选中（避免显示与实际不一致）
+watch(sid, v => {
+  if (systemOrderNo.value && v !== systemOrderNo.value) systemOrderNo.value = ''
+})
 const point = ref('')
 const temp = ref(null)
 const humid = ref(null)
@@ -736,6 +791,10 @@ async function doSave() {
 // ---- 工具 ----
 function ts(s) { if (!s) return '-'; const d = new Date(s); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
 function p(n) { return String(n).padStart(2, '0') }
+
+onMounted(() => {
+  loadSystemOrders()
+})
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onUnload)
