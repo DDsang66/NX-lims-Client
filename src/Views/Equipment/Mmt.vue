@@ -58,11 +58,12 @@
                           <el-option value="441.">441.</el-option>
                         </el-select>
                         <el-select v-model="rec3" style="width:72px">
+                          <el-option :value="(twoDigitYear + 1) + '.'">{{ (twoDigitYear + 1) }}</el-option>
                           <el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option>
                           <el-option :value="(twoDigitYear - 1) + '.'">{{ twoDigitYear - 1 }}</el-option>
                         </el-select>
                         <el-input v-model="rec4" style="width:72px" placeholder="序号" @blur="rec4Blur"/>
-                        <el-input v-model="rec5" style="width:52px" disabled/>
+                        <el-input v-model="rec5" style="width:56px" @blur="rec5Blur"/>
                       </div>
                     </el-form-item>
                     <el-form-item label="测试日期">
@@ -510,11 +511,12 @@
           <el-option value="441.">441.</el-option>
         </el-select>
         <el-select v-model="rep3" style="width:72px">
+          <el-option :value="(twoDigitYear + 1) + '.'">{{ (twoDigitYear + 1) }}</el-option>
           <el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option>
           <el-option :value="(twoDigitYear - 1) + '.'">{{ twoDigitYear - 1 }}</el-option>
         </el-select>
         <el-input v-model="rep4" style="width:72px" placeholder="序号" @blur="data4Blur"/>
-        <el-input v-model="rep5" style="width:52px" disabled/>
+        <el-input v-model="rep5" style="width:56px" @blur="rep5Blur"/>
       </div>
       <div class="report-preview">{{ reportNumber }}</div>
 
@@ -660,7 +662,7 @@ const rec3 = ref(`${twoDigitYear}.`)
 const rec4 = ref('')
 const rec5 = ref('.01')
 /** 序号必填（固定段不算「已填」）；失焦前也按 4 位补齐，别让未补位的号进库 */
-const recordName = computed(() => rec1.value + rec2.value + rec3.value + normalizeSerial(rec4.value) + rec5.value)
+const recordName = computed(() => rec1.value + rec2.value + rec3.value + normalizeSerial(rec4.value) + normalizeSuffix(rec5.value))
 const recordNameReady = computed(() => normalizeSerial(rec4.value) !== '')
 const testDate = ref('')
 const standardNo = ref('GB/T 21655.2')
@@ -687,6 +689,15 @@ function normalizeSerial(raw) {
 function rec4Blur() {
   rec4.value = normalizeSerial(rec4.value)
 }
+
+/** 末段规范化：默认 .01；填 1/01/.1 → .01；非法 → .01 */
+function normalizeSuffix(raw) {
+  const v = String(raw ?? '').trim().replace(/^\./, '')
+  if (!/^\d{1,2}$/.test(v)) return '.01'
+  return '.' + v.padStart(2, '0')
+}
+
+function rec5Blur() { rec5.value = normalizeSuffix(rec5.value) }
 
 /** 保存后 / 挂载时：只清序号，段位保留 */
 function resetRecordName() {
@@ -1569,7 +1580,8 @@ const reportRecordId = ref(null)
 const reportLegacy = ref(false)
 
 /** 记录名本身已是五段式单号 → 直接用，不再弹报告号对话框 */
-const REPORT_NO_PATTERN = /^87\.(405|441)\.\d{2}\.\d+\.01$/
+// 末段可编辑（默认 .01），但必须是两位数字
+const REPORT_NO_PATTERN = /^87\.(405|441)\.\d{2}\.\d+\.\d{2}$/
 
 // 报告号五段式：87. | 405./441. | 两位年份. | 4 位序号 | .01（twoDigitYear 与记录名共用）
 const rep1 = ref('87.')
@@ -1577,7 +1589,7 @@ const rep2 = ref('405.')
 const rep3 = ref(`${twoDigitYear}.`)
 const rep4 = ref('')
 const rep5 = ref('.01')
-const reportNumber = computed(() => rep1.value + rep2.value + rep3.value + normalizeSerial(rep4.value) + rep5.value)
+const reportNumber = computed(() => rep1.value + rep2.value + rep3.value + normalizeSerial(rep4.value) + normalizeSuffix(rep5.value))
 const reportNoReady = computed(() => normalizeSerial(rep4.value) !== '')
 
 function data4Blur() {
