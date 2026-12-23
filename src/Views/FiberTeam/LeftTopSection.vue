@@ -27,6 +27,7 @@
                     <el-option value="441.">441.</el-option>
                   </el-select>
                   <el-select v-model="localReportNums.data3" class="rn-flex" filterable>
+                    <el-option :value="(twoDigitYear + 1)+'.'"></el-option>
                     <el-option :value="twoDigitYear+'.'"></el-option>
                     <el-option :value="twoDigitYear-1+'.'"></el-option>
                   </el-select>

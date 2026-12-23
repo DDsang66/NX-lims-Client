@@ -51,7 +51,7 @@
               <span class="repno">
                 <el-input v-model="rep1" style="width:38px" disabled/>
                 <el-select v-model="rep2" style="width:58px" :disabled="anyTesting"><el-option value="405.">405.</el-option><el-option value="441.">441.</el-option></el-select>
-                <el-select v-model="rep3" style="width:52px" :disabled="anyTesting"><el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option><el-option :value="(twoDigitYear - 1) + '.'">{{ twoDigitYear - 1 }}</el-option></el-select>
+                <el-select v-model="rep3" style="width:52px" :disabled="anyTesting"><el-option :value="(twoDigitYear + 1) + '.'">{{ twoDigitYear + 1 }}</el-option><el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option><el-option :value="(twoDigitYear - 1) + '.'">{{ twoDigitYear - 1 }}</el-option></el-select>
                 <el-input v-model="rep4" style="width:50px" @blur="data4Blur" placeholder="序号" :disabled="anyTesting"/>
                 <el-input v-model="rep5" style="width:40px" :disabled="anyTesting"/>
               </span>

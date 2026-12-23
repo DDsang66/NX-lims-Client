@@ -75,6 +75,7 @@
                     <el-option value="441.">441.</el-option>
                   </el-select>
                   <el-select v-model="rep3" style="width:50px" size="small">
+                    <el-option :value="(twoDigitYear + 1) + '.'">{{ (twoDigitYear + 1) }}</el-option>
                     <el-option :value="twoDigitYear + '.'">{{ twoDigitYear }}</el-option>
                     <el-option :value="(twoDigitYear-1) + '.'">{{ twoDigitYear-1 }}</el-option>
                   </el-select>

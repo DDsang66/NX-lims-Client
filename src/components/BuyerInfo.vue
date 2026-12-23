@@ -29,6 +29,7 @@
                          :size="size"
                          filterable
                          style="width: 75px;">
+                <el-option :value="(twoDigitYear + 1)+'.'"></el-option>
                 <el-option :value="twoDigitYear+'.'"></el-option>
                 <el-option :value="twoDigitYear-1+'.'"></el-option>
               </el-select>
