@@ -10,13 +10,6 @@
             <el-icon><List /></el-icon>
             Datasheet Tasks
           </span>
-          <el-button type="primary"
-                     size="small"
-                     text
-                     :loading="loadingTasks"
-                     @click="showAttachDialog = true">
-            + Attach
-          </el-button>
           <el-button type="info" size="small" text @click="refreshAll">
             <el-icon><Refresh /></el-icon>
           </el-button>
@@ -33,8 +26,8 @@
           <span class="value warning">{{ summary.pending }}</span>
         </div>
         <div class="summary-item">
-          <span class="label">Saved</span>
-          <span class="value success">{{ summary.saved }}</span>
+          <span class="label">In Progress</span>
+          <span class="value success">{{ summary.inProgress }}</span>
         </div>
         <div class="summary-item">
           <span class="label">Done</span>
@@ -57,7 +50,7 @@
                    style="margin-top: 6px; width: 100%">
           <el-option label="All status" value="" />
           <el-option label="Pending" value="Pending" />
-          <el-option label="Saved" value="Saved" />
+          <el-option label="In Progress" value="InProgress" />
           <el-option label="Done" value="Done" />
         </el-select>
       </div>
@@ -75,9 +68,14 @@
               <div class="datasheet-select-indicator">
                 <span class="datasheet-name">{{ entry.item.testItemId || '—' }}</span>
               </div>
-              <el-tag :type="statusTagType(entry.item.status)" size="small" effect="light">
-                {{ entry.item.status }}
-              </el-tag>
+              <div class="datasheet-item-tags">
+                <el-tag v-if="entry.item.dirty" type="warning" size="small" effect="plain">
+                  Unsaved
+                </el-tag>
+                <el-tag :type="statusTagType(entry.item.status)" size="small" effect="light">
+                  {{ statusLabel(entry.item.status) }}
+                </el-tag>
+              </div>
             </div>
 
             <div class="datasheet-item-body">
@@ -98,7 +96,7 @@
         </div>
 
         <el-empty v-else
-                  description="No tasks. Click Attach to load."
+                  description="No tasks. Fill Checklist GUID or Report No and click Select."
                   :image-size="60" />
       </el-scrollbar>
     </el-card>
@@ -116,7 +114,7 @@
           gap: '12px'
         }">
         <el-input v-model="searchText"
-                  placeholder="输入 TestItemId / DatasheetId / ReportNo"
+                  placeholder="输入 Checklist GUID 或 Report No"
                   size="large"
                   clearable
                   style="flex: 1; max-width: 420px">
@@ -128,6 +126,15 @@
           <el-icon style="margin-right: 6px"><Select /></el-icon>
           Select
         </el-button>
+        <!-- 触发后端计算；成功后重建编辑器以加载 DS 重拉的新内容 -->
+        <el-button type="warning"
+                   size="large"
+                   :disabled="!currentDatasheetId || currentItemStatus === STATUS.DONE"
+                   :loading="calculating"
+                   @click="onCalculate">
+          <el-icon style="margin-right: 6px"><Document /></el-icon>
+          Calculate
+        </el-button>
         <!-- Done 按钮 -->
         <el-button type="warning"
                    size="large"
@@ -136,6 +143,15 @@
                    @click="markAsDone">
           <el-icon style="margin-right: 6px"><CircleCheck /></el-icon>
           Done
+        </el-button>
+        <!-- 撤回 Done：恢复为 In Progress，重新可编辑 -->
+        <el-button type="info"
+                   size="large"
+                   :disabled="!currentDatasheetId || currentItemStatus !== STATUS.DONE"
+                   :loading="reopening"
+                   @click="reopenDatasheet">
+          <el-icon style="margin-right: 6px"><RefreshLeft /></el-icon>
+          Reopen
         </el-button>
       </el-card>
 
@@ -161,7 +177,10 @@
                     size="small"
                     :type="statusTagType(currentItemStatus)"
                     effect="dark">
-              {{ currentItemStatus }}
+              {{ statusLabel(currentItemStatus) }}
+            </el-tag>
+            <el-tag v-if="currentItemDirty" size="small" type="warning" effect="plain">
+              Unsaved
             </el-tag>
             <!-- 加载中提示 -->
             <el-tag v-if="loadingDocument" size="small" type="warning" effect="plain">
@@ -180,27 +199,6 @@
       </el-card>
     </div>
 
-    <!-- Attach Dialog -->
-    <el-dialog v-model="showAttachDialog"
-               title="Attach Task"
-               width="440px"
-               @closed="attachCheckListId = ''">
-      <el-form label-width="40%">
-        <el-form-item label="CheckList ID" required>
-          <el-input v-model="attachCheckListId"
-                    placeholder="请输入 Checklist GUID"
-                    clearable />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showAttachDialog = false">取消</el-button>
-        <el-button type="primary"
-                   :loading="loadingTasks"
-                   @click="attachRealTask">
-          加载
-        </el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -220,7 +218,8 @@
       Select,
       Document,
       Refresh,
-      CircleCheck
+      CircleCheck,
+      RefreshLeft
     } from '@element-plus/icons-vue'
     import request from '@/utils/request'
     import { API_BASE } from '@/utils/config.js'
@@ -238,8 +237,15 @@
      * ============================================================ */
     const STATUS = {
       PENDING: 'Pending',
-      SAVED: 'Saved',
+      IN_PROGRESS: 'InProgress',
       DONE: 'Done'
+    }
+
+    /** 状态展示文案：内部值 InProgress 显示为 In Progress */
+    const STATUS_LABELS = {
+      [STATUS.PENDING]: 'Pending',
+      [STATUS.IN_PROGRESS]: 'In Progress',
+      [STATUS.DONE]: 'Done'
     }
 
     const LOCK_AFTER_DONE = true
@@ -260,9 +266,10 @@
     const loadingTasks = ref(false)
     const markingDone = ref(false)
     const loadingDocument = ref(false)
-
-    const showAttachDialog = ref(false)
-    const attachCheckListId = ref('')
+    /** 计算请求进行中标志，用于按钮 loading 与防重入 */
+    const calculating = ref(false)
+    /** 撤回 Done 请求进行中标志 */
+    const reopening = ref(false)
 
     const searchText = ref('')
 
@@ -295,28 +302,138 @@
       }
     }
 
+    /** 读取/设置条目的“未保存修改”标记（仅前端临时状态，不落库） */
+    function getItemDirty(datasheetId) {
+      if (!datasheetId) return false
+      for (const task of taskList.value) {
+        const item = (task.items || []).find(i => i.datasheetId === datasheetId)
+        if (item) return !!item.dirty
+      }
+      return false
+    }
+
+    function setItemDirty(datasheetId, dirty) {
+      if (!datasheetId) return
+      for (const task of taskList.value) {
+        const item = (task.items || []).find(i => i.datasheetId === datasheetId)
+        if (item) {
+          item.dirty = !!dirty
+          return
+        }
+      }
+    }
+
     const currentItemStatus = computed(() => {
       if (!currentDatasheetId.value) return ''
       return getCurrentStatus(currentDatasheetId.value)
     })
 
+    const currentItemDirty = computed(() => {
+      if (!currentDatasheetId.value) return false
+      return getItemDirty(currentDatasheetId.value)
+    })
+
+    /**
+     * datasheet 状态枚举的序号顺序（下标即后端可能返回的数字序号，0 起）。
+     * 变更此数组会改变数字序号语义，必须与后端契约保持一致。
+     * 三态：Pending(未开始) → InProgress(进行中) → Done(已完成)。
+     */
+    const STATUS_ORDER = ['Pending', 'InProgress', 'Done']
+
+    /**
+     * 兼容别名：旧后端曾把 InProccess 映射为 'Saved'，以及领域枚举常见拼写。
+     * 统一归一化为前端三态内部值。
+     */
+    const STATUS_ALIASES = {
+      saved: 'InProgress',
+      inproccess: 'InProgress',
+      inprocess: 'InProgress',
+      'in progress': 'InProgress',
+      'in-progress': 'InProgress',
+      created: 'Pending',
+      pending: 'Pending',
+      generating: 'Pending',
+      failed: 'Pending',
+      unknown: 'Pending',
+      rejected: 'Pending',
+      completed: 'Done',
+      approved: 'Done',
+      released: 'Done'
+    }
+
+    /**
+     * 把后端返回的状态值归一化为前端 STATUS 常量的取值。
+     *
+     * 支持三种输入形态：
+     *   1. 字符串枚举名（大小写不敏感）：'Pending' / 'InProgress' / 'Done'
+     *      （兼容旧值 'Saved' / 'InProccess' 等别名）
+     *   2. 数字序号（0 起，对应 STATUS_ORDER 下标）
+     *   3. 空值（null / undefined / ''）→ 返回空串，由调用方决定展示
+     *
+     * 注意：必须先做三值判空再 Number()。Number('') 与 Number(null) 都等于 0，
+     * 而 0 本身是合法状态（Pending），直接 Number() 会把空值误判成 Pending。
+     *
+     * @param {unknown} s 后端返回的原始状态值
+     * @returns {string} 'Pending' | 'InProgress' | 'Done' | ''（无法识别时返回原值 trim 结果）
+     */
     function normalizeStatus(s) {
-      if (s === 'Done') return STATUS.DONE
-      if (s === 'Saved') return STATUS.SAVED
-      return STATUS.PENDING
+      if (s === null || s === undefined || s === '') return ''
+      if (typeof s === 'string') {
+        const lower = s.trim().toLowerCase()
+        if (!lower) return ''
+        if (STATUS_ALIASES[lower]) return STATUS_ALIASES[lower]
+        const byName = STATUS_ORDER.find(x => x.toLowerCase() === lower)
+        if (byName) return byName
+      }
+      const n = Number(s)
+      if (Number.isInteger(n) && STATUS_ORDER[n]) return STATUS_ORDER[n]
+      const lower = String(s).trim().toLowerCase()
+      return STATUS_ORDER.find(x => x.toLowerCase() === lower) || String(s).trim()
+    }
+
+    /**
+     * 从一个 dto 中提取 datasheet 状态，顶层优先、其次 dataSheets 兜底。
+     *
+     * 后端契约可能把状态放在 dto.status（扁平）或 dto.dataSheets[].status（分包级）。
+     * 这里做两级取值，避免因后端字段落点不同导致状态全部退化成 Pending。
+     *
+     * @param {object} dto 后端返回的 datasheet dto
+     * @param {string} [datasheetId] 当前关心的 datasheetId；用于在多分包场景中定位那一条
+     * @returns {string} 归一化后的状态；无法取得时返回空串
+     */
+    function resolveDatasheetStatus(dto, datasheetId) {
+      const top = normalizeStatus(dto?.status)
+      if (top) return top
+      const list = Array.isArray(dto?.dataSheets) ? dto.dataSheets : []
+      const hit = datasheetId
+        ? list.find(x => x?.dataSheetId === datasheetId || x?.datasheetId === datasheetId)
+        : list[0]
+      const sub = normalizeStatus(hit?.status)
+      if (sub) return sub
+      // 不静默吞掉：缺状态字段说明后端契约与前端假设不一致，留可读日志便于排查
+      console.warn('[status] dto 缺少可识别的 status 字段，无法判定状态', {
+        dtoId: dto?.id,
+        datasheetId
+      })
+      return ''
     }
 
     /* ============================================================
      *  二、后端接口调用
      * ============================================================ */
-    async function fetchDatasheetsByChecklist(checklistId) {
-      log('fetchDatasheetsByChecklist', checklistId)
-      const res = await request.get(`/dataeditor/get/${checklistId}`)
+    /** 从 axios 响应中提取 dto 数组（兼容 Result<List<T>> 与裸数组形态） */
+    function extractDtoList(res) {
       const payload = res?.data?.value ?? res?.data ?? res?.value ?? res
       if (Array.isArray(payload)) return payload
       if (payload && Array.isArray(payload.value)) return payload.value
       if (payload && Array.isArray(payload.data)) return payload.data
       return []
+    }
+
+    async function fetchDatasheetsByChecklist(checklistId) {
+      log('fetchDatasheetsByChecklist', checklistId)
+      const res = await request.get(`/dataeditor/get/${checklistId}`)
+      return extractDtoList(res)
     }
 
     /**
@@ -376,8 +493,11 @@
         rawUrl: dto.url || '',
         updatedAt: dto.updateTime || new Date().toISOString(),
         version: dto.editorVersion ?? dto.updateTime ?? null,
-        // 保留后端返回的 Saved/Done，不能强行降级为 Pending
-        status: normalizeStatus(dto.status)
+        // 仅前端临时标记：编辑器存在未保存修改；不影响持久化状态
+        dirty: false,
+        // 保留后端返回的状态，不能强行降级
+        // 取值优先级：顶层 dto.status → dataSheets[] 中匹配当前 datasheetId 的那条 → 首条
+        status: resolveDatasheetStatus(dto, dto.id)
       }))
 
       log('mapDtosToTask', checklistId, 'items=', items.length,
@@ -415,39 +535,98 @@
     }
 
     /* ============================================================
-     *  三、Attach 真实任务
+     *  三、Select 统一加载入口（原 Attach 的请求逻辑）
      * ============================================================ */
-    async function attachRealTask() {
-      const cid = attachCheckListId.value.trim()
-      if (!cid) {
-        ElMessage.warning('请输入 Checklist ID')
-        return
-      }
-      loadingTasks.value = true
+    /**
+     * GUID 形态正则：8-4-4-4-12 十六进制，大小写不敏感。
+     * 仅用于判定输入形态，不做严格校验（后端才是权威）。
+     */
+    const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+    /**
+     * 解析顶部输入框的查询条件形态。
+     *
+     * @returns {{ kind: 'checklistId' | 'reportNo' | 'empty', value: string }}
+     *   - empty：输入为空，调用方应提示用户先填条件
+     *   - checklistId：形如 GUID，按 checklist 加载
+     *   - reportNo：非 GUID 的非空串，按报告号加载
+     */
+    function resolveQueryInput() {
+      const raw = (searchText.value || '').trim()
+      if (!raw) return { kind: 'empty', value: '' }
+      if (GUID_RE.test(raw)) return { kind: 'checklistId', value: raw }
+      // TODO(封装) 后续新增「按项目批量加载」时在此扩展第三种 kind，调用方按 kind 分派即可
+      return { kind: 'reportNo', value: raw }
+    }
+
+    /**
+     * 按 Checklist GUID 拉取该 Checklist 下的 datasheet 列表（原 Attach 的请求逻辑）。
+     *
+     * @param {string} checklistId Checklist GUID
+     * @returns {Promise<Array>} 后端返回的 dto 列表；无数据时返回空数组
+     */
+    async function loadTasksByChecklistId(checklistId) {
+      const cid = String(checklistId || '').trim()
+      if (!cid) return []
+      return await fetchDatasheetsByChecklist(cid)
+    }
+
+    /**
+     * 按报告号加载任务。
+     *
+     * @param {string} reportNo 报告号
+     * @returns {Promise<Array>} 匹配到的任务/dto 列表
+     */
+    async function loadTasksByReportNo(reportNo) {
+      const key = String(reportNo || '').trim()
+      if (!key) return []
+      log('loadTasksByReportNo', key)
+      const res = await request.get(`/dataeditor/get-by-report/${encodeURIComponent(key)}`)
+      return extractDtoList(res)
+    }
+
+    /**
+     * 进入 Checklist 时将其中 Created（前端显示 Pending）且已有文件的 datasheet
+     * 批量流转为 InProgress。后端接口幂等，只更新 Created → InProccess。
+     *
+     * 请求失败不阻塞页面加载，仅记录日志并保留原状态。
+     *
+     * @param {object} task mapDtosToTask 产出的任务对象
+     * @returns {Promise<void>}
+     */
+    async function startChecklistDatasheets(task) {
+      if (!task || !task.checkListId) return
+      if (!(task.items || []).some(i => i.status === STATUS.PENDING)) return
       try {
-        const dtos = await fetchDatasheetsByChecklist(cid)
-        if (!dtos.length) {
-          ElMessage.warning('该 Checklist 下暂无 Datasheet')
+        const res = await request.post(
+          `/dataeditor/start/${encodeURIComponent(task.checkListId)}`
+        )
+        const body = res?.data
+        if (body && body.isSuccess === false) {
+          warn('[start] failed:', body.error)
           return
         }
-        const task = mapDtosToTask(cid, dtos)
-        const existingIdx = taskList.value.findIndex(t => t.checkListId === cid)
-        if (existingIdx >= 0) taskList.value.splice(existingIdx, 1, task)
-        else taskList.value.unshift(task)
-
-        selectedTaskId.value = cid
-        showAttachDialog.value = false
-        ElMessage.success(`已加载 ${dtos.length} 个 Datasheet`)
-
-        const readyItem = task.items.find(i => i.rawUrl)
-        if (readyItem) {
-          openItem(task, readyItem)
+        const dtos = extractDtoList(res)
+        if (dtos.length) {
+          const byId = new Map(dtos.map(d => [d.id, d]))
+          task.items.forEach(item => {
+            const dto = byId.get(item.datasheetId)
+            if (!dto) return
+            const status = resolveDatasheetStatus(dto, item.datasheetId)
+            if (status) item.status = status
+          })
+        } else {
+          // 兼容后端仅返回 Result 的情况：已有文件的 Pending 视为已进入 InProgress
+          task.items.forEach(item => {
+            if (item.status === STATUS.PENDING && item.rawUrl) {
+              item.status = STATUS.IN_PROGRESS
+            }
+          })
         }
+        log('[start] done', task.checkListId,
+          task.items.map(i => `${i.datasheetId.slice(0, 8)}:${i.status}`))
       } catch (e) {
-        console.error(e)
-        ElMessage.error(e?.response?.data?.error || '加载失败')
-      } finally {
-        loadingTasks.value = false
+        warn('[start] request failed', e)
       }
     }
 
@@ -496,23 +675,27 @@
     const summary = computed(() => {
       let total = 0
       let pending = 0
-      let saved = 0
+      let inProgress = 0
       let done = 0
       taskList.value.forEach(t => {
         (t.items || []).forEach(i => {
           total++
           if (i.status === STATUS.DONE) done++
-          else if (i.status === STATUS.SAVED) saved++
+          else if (i.status === STATUS.IN_PROGRESS) inProgress++
           else pending++
         })
       })
-      return { total, pending, saved, done }
+      return { total, pending, inProgress, done }
     })
+
+    function statusLabel(status) {
+      return STATUS_LABELS[status] || status || '—'
+    }
 
     function statusTagType(status) {
       switch (status) {
         case STATUS.DONE: return 'primary'
-        case STATUS.SAVED: return 'success'
+        case STATUS.IN_PROGRESS: return 'success'
         case STATUS.PENDING: return 'warning'
         default: return 'info'
       }
@@ -761,55 +944,55 @@
     }
 
     /* ============================================================
-     *  八、Select 按钮
+     *  八、Select 按钮（统一加载入口：GUID=checklistId，否则=reportNo）
      * ============================================================ */
-    function onSelectDocument() {
-      const kw = searchText.value.trim().toLowerCase()
-      if (!kw) {
-        if (selectedTaskId.value) {
-          const t = taskList.value.find(x => x.checkListId === selectedTaskId.value)
-          if (t) handleTaskClick(t)
-        } else if (taskList.value.length) {
-          handleTaskClick(taskList.value[0])
-        } else {
-          ElMessage.warning('请先 Attach 一个任务')
-        }
+    /**
+     * Select 按钮统一入口：解析输入形态 → 分流加载 → 写入 taskList
+     * → 选中首个匹配 datasheet → 初始化编辑器。
+     *
+     * @returns {Promise<void>}
+     */
+    async function onSelectDocument() {
+      const { kind, value } = resolveQueryInput()
+      if (kind === 'empty') {
+        ElMessage.warning('请输入 Checklist GUID 或 Report No')
         return
       }
 
-      let matchedTask = null
-      let matchedItem = null
-      for (const t of taskList.value) {
-        const hit = (t.items || []).find(
-          i =>
-            (i.testItemId || '').toLowerCase().includes(kw) ||
-            (i.datasheetId || '').toLowerCase().includes(kw)
-        )
-        if (hit) {
-          matchedTask = t
-          matchedItem = hit
-          break
-        }
-        if (
-          (t.reportNo || '').toLowerCase().includes(kw) ||
-          (t.checkListId || '').toLowerCase().includes(kw)
-        ) {
-          matchedTask = t
-          break
-        }
-      }
+      loadingTasks.value = true
+      try {
+        // 分流：GUID 走 checklist 链路，其余走报告号链路
+        const dtos = kind === 'checklistId'
+          ? await loadTasksByChecklistId(value)
+          : await loadTasksByReportNo(value)
 
-      if (!matchedTask) {
-        ElMessage.warning(`未找到匹配 "${kw}" 的任务或 Datasheet`)
-        return
-      }
+        if (!dtos.length) {
+          // 不静默：明确告知未匹配到什么，便于运维核对
+          ElMessage.warning(`未找到匹配的 Datasheet（条件：${value}）`)
+          return
+        }
 
-      if (matchedItem && matchedItem.rawUrl) {
-        openItem(matchedTask, matchedItem)
-        ElMessage.success(`已打开 ${matchedItem.testItemId || matchedItem.datasheetId}`)
-      } else {
-        handleTaskClick(matchedTask)
-        ElMessage.success(`已选中任务 ${matchedTask.reportNo || matchedTask.checkListId}`)
+        // 写入 taskList：同 checklistId 覆盖，否则前插（沿用原 Attach 的合并策略）
+        const checkListId = kind === 'checklistId' ? value : (dtos[0]?.checkListId || value)
+        const task = mapDtosToTask(checkListId, dtos)
+        const existingIdx = taskList.value.findIndex(t => t.checkListId === checkListId)
+        if (existingIdx >= 0) taskList.value.splice(existingIdx, 1, task)
+        else taskList.value.unshift(task)
+
+        selectedTaskId.value = checkListId
+
+        // 进入 Checklist：把 Created 状态的 datasheet 批量流转为 InProgress
+        await startChecklistDatasheets(task)
+
+        ElMessage.success(`已加载 ${dtos.length} 个 Datasheet`)
+
+        const readyItem = task.items.find(i => i.rawUrl)
+        if (readyItem) openItem(task, readyItem)
+      } catch (e) {
+        console.error(e)
+        ElMessage.error(e?.response?.data?.error || e?.message || '加载失败')
+      } finally {
+        loadingTasks.value = false
       }
     }
 
@@ -826,18 +1009,28 @@
         return
       }
 
-      // Pending 状态不允许直接 Done：必须先通过编辑器保存（DS 回调落盘）
-      if (currentItemStatus.value === STATUS.PENDING) {
+      // 编辑器内尚有未保存修改：先保存，避免 Done 时文件还是旧版本
+      if (getItemDirty(currentDatasheetId.value)) {
         ElMessage.warning('文档有未保存的更改，请先使用编辑器内的保存按钮保存')
+        return
+      }
+
+      // Pending（Created）不允许直接 Done：必须先进入处理阶段
+      if (currentItemStatus.value === STATUS.PENDING) {
+        ElMessage.warning('该文档尚未开始处理，请先打开文档并保存')
         return
       }
 
       markingDone.value = true
       const targetDatasheetId = currentDatasheetId.value
       try {
-        await request.post(
+        const res = await request.post(
           `/dataeditor/mark-done/${encodeURIComponent(targetDatasheetId)}`
         )
+        const body = res?.data
+        if (body && body.isSuccess === false) {
+          throw new Error(body.error || '标记失败')
+        }
         setItemStatus(targetDatasheetId, STATUS.DONE)
 
         // Done 后强制下次重拉，避免外部改动导致的缓存不一致
@@ -849,28 +1042,156 @@
         ElMessage.success('已标记为 Done')
 
         if (LOCK_AFTER_DONE && entry && currentDatasheetId.value === targetDatasheetId) {
-          destroyEditor()
-          await nextTick()
-          loadAttempt = 0
-          // 直接重拉 + 唯一 key
-          try {
-            const fresh = await refetchDatasheet(targetDatasheetId)
-            if (fresh && fresh.url) {
-              entry.documentUrl = fresh.url
-              entry.version = fresh.version
-            }
-          } catch (e) {
-            warn('[markDone] refetch failed', e)
-          }
-          entry.documentKey = buildDocKey(targetDatasheetId, entry.version, true)
-          entry.needsRefetch = false
-          initWordPreview(entry)
+          await rebuildEditorForDatasheet(targetDatasheetId)
         }
       } catch (e) {
         console.error('[markDone]', e)
-        ElMessage.error(e?.response?.data?.error || '标记失败')
+        ElMessage.error(e?.response?.data?.error || e?.message || '标记失败')
       } finally {
         markingDone.value = false
+      }
+    }
+
+    /* ============================================================
+     *  九-1b、撤回 Done（Reopen）
+     * ============================================================ */
+    /**
+     * 撤回 Done：后端只允许 Completed → InProccess；成功后本地状态回到 InProgress，
+     * 并以只读→编辑模式重建当前编辑器。
+     *
+     * @returns {Promise<void>}
+     */
+    async function reopenDatasheet() {
+      if (reopening.value) return
+      const targetDatasheetId = currentDatasheetId.value
+      if (!targetDatasheetId) {
+        ElMessage.warning('没有打开的文档')
+        return
+      }
+      if (currentItemStatus.value !== STATUS.DONE) {
+        ElMessage.info('只有 Done 状态的文档才能撤回')
+        return
+      }
+
+      try {
+        await ElMessageBox.confirm(
+          '撤回后文档将重新变为可编辑状态，是否继续？',
+          '撤回 Done',
+          {
+            type: 'warning',
+            confirmButtonText: '确定撤回',
+            cancelButtonText: '取消'
+          }
+        )
+      } catch {
+        return // 用户取消
+      }
+
+      reopening.value = true
+      try {
+        const res = await request.post(
+          `/dataeditor/reopen/${encodeURIComponent(targetDatasheetId)}`
+        )
+        const body = res?.data
+        if (body && body.isSuccess === false) {
+          throw new Error(body.error || '撤回失败')
+        }
+
+        setItemStatus(targetDatasheetId, STATUS.IN_PROGRESS)
+        setItemDirty(targetDatasheetId, false)
+        log('[reopen] success', targetDatasheetId)
+
+        await rebuildEditorForDatasheet(targetDatasheetId)
+        ElMessage.success('已撤回 Done，文档可重新编辑')
+      } catch (e) {
+        console.error('[reopen]', e)
+        ElMessage.error(e?.response?.data?.error || e?.message || '撤回失败')
+      } finally {
+        reopening.value = false
+      }
+    }
+
+    /**
+     * 重新拉取指定 datasheet 的最新 URL / 版本，并以唯一 key 重建当前编辑器。
+     *
+     * 用于后端已覆盖/更新磁盘文件的场景（Calculate、Done 等）：此时 editorVersion
+     * 可能不变，DS 会命中旧缓存，因此必须强制使用带随机后缀的 documentKey。
+     *
+     * @param {string} datasheetId 数据表 ID。
+     * @returns {Promise<void>}
+     */
+    async function rebuildEditorForDatasheet(datasheetId) {
+      const entry = editorCache.get(datasheetId)
+      if (!entry) return
+
+      try {
+        const fresh = await refetchDatasheet(datasheetId)
+        if (fresh && fresh.url) {
+          entry.documentUrl = fresh.url
+          entry.version = fresh.version
+        }
+      } catch (e) {
+        warn('[rebuild] refetch failed', e)
+      }
+
+      // 后端原地覆盖同一路径文件时 editorVersion 可能不变，必须用唯一 key 强制 DS 重拉
+      entry.documentKey = buildDocKey(datasheetId, entry.version, true)
+      entry.needsRefetch = false
+      entry._failing = false
+
+      // await 期间用户可能已切到其它文档：只更新缓存，不动当前编辑器
+      if (currentDatasheetId.value !== datasheetId) return
+
+      destroyEditor()
+      await nextTick()
+      loadAttempt = 0
+      loadingDocument.value = true
+      initWordPreview(entry)
+    }
+
+    /* ============================================================
+     *  九-2、Calculate 按钮（触发后端计算）
+     * ============================================================ */
+    /**
+     * 触发后端计算；成功后重建编辑器以加载重拉后的新内容。
+     *
+     * @returns {Promise<void>}
+     */
+    async function onCalculate() {
+      if (calculating.value) return
+      if (!currentDatasheetId.value) {
+        ElMessage.warning('没有打开的文档')
+        return
+      }
+      if (currentItemStatus.value === STATUS.DONE) {
+        ElMessage.info('该文档已完成')
+        return
+      }
+      // 编辑器里还有未保存修改：计算后重建编辑器会覆盖这些修改
+      if (getItemDirty(currentDatasheetId.value)) {
+        ElMessage.warning('文档有未保存的更改，请先使用编辑器内的保存按钮保存')
+        return
+      }
+
+      calculating.value = true
+      const targetDatasheetId = currentDatasheetId.value
+      try {
+        const res = await request.post('/dataeditor/calculate', {
+          datasheetId: targetDatasheetId
+        })
+        const body = res?.data
+        if (body && body.isSuccess === false) {
+          throw new Error(body.error || '计算失败')
+        }
+
+        log('[calculate] success', targetDatasheetId)
+        await rebuildEditorForDatasheet(targetDatasheetId)
+        ElMessage.success('计算完成')
+      } catch (e) {
+        console.error('[calculate]', e)
+        ElMessage.error(e?.response?.data?.error || e?.message || '计算失败')
+      } finally {
+        calculating.value = false
       }
     }
 
@@ -906,6 +1227,8 @@
           item.rawUrl = dto.url || item.rawUrl
           item.version = version
           item.updatedAt = dto.updateTime || item.updatedAt
+          const status = resolveDatasheetStatus(dto, datasheetId)
+          if (status) item.status = status
 
           return { url, version }
         } catch (e) {
@@ -1050,10 +1373,9 @@
             if (!cur) return
 
             if (event && event.data === true) {
-              // 有未保存修改 → Pending
-              if (getCurrentStatus(dsId) === STATUS.PENDING) return
-              log('[onDocumentStateChange] modified → Pending', dsId)
-              setItemStatus(dsId, STATUS.PENDING)
+              // 有未保存修改：只打前端 dirty 标记，不把已持久化的状态降级
+              log('[onDocumentStateChange] modified → dirty', dsId)
+              setItemDirty(dsId, true)
               // 用户编辑即代表前端领先后端，缓存有效
               cur.needsRefetch = false
               return
@@ -1061,10 +1383,15 @@
 
             // ★ 文档不再有未保存修改 → 保存已完成（DS 回调落盘后编辑器内部状态）
             if (event && event.data === false) {
+              const wasDirty = getItemDirty(dsId)
+              setItemDirty(dsId, false)
               const status = getCurrentStatus(dsId)
               if (status === STATUS.PENDING) {
-                log('[onDocumentStateChange] saved → Saved', dsId)
-                setItemStatus(dsId, STATUS.SAVED)
+                // 兜底：start 接口未生效时，保存成功也说明已进入处理阶段
+                log('[onDocumentStateChange] saved → InProgress', dsId)
+                setItemStatus(dsId, STATUS.IN_PROGRESS)
+              }
+              if (wasDirty) {
                 cur.lastSavedAt = Date.now()
                 // 保存后后端版本已变，下次切换需重拉
                 cur.needsRefetch = true
@@ -1268,6 +1595,12 @@
     justify-content: space-between;
     align-items: center;
     margin-bottom: 6px;
+  }
+
+  .datasheet-item-tags {
+    display: flex;
+    align-items: center;
+    gap: 4px;
   }
 
   .datasheet-select-indicator {

@@ -48,9 +48,11 @@
                      @change="search">
             <el-option value="All" label="All" />
             <el-option value="Created" label="Created" />
-            <el-option value="Validated" label="Validated" />
-            <el-option value="InProgress" label="InProgress" />
+            <el-option value="InProgress" label="In Progress" />
             <el-option value="Completed" label="Completed" />
+            <el-option value="Approved" label="Approved" />
+            <el-option value="Released" label="Released" />
+            <el-option value="Rejected" label="Rejected" />
           </el-select>
         </div>
         <div>
@@ -99,7 +101,7 @@
                         <el-table-column label="Status" width="120">
                           <template #default="scope">
                             <el-tag :type="dataSheetStatusTagType(scope.row.status)" size="small">
-                              {{ scope.row.status || '-' }}
+                              {{ dataSheetStatusLabel(scope.row.status) }}
                             </el-tag>
                           </template>
                         </el-table-column>
@@ -147,7 +149,7 @@
                 <el-table-column label="Status" width="120">
                   <template #default="scope">
                     <el-tag :type="itemStatusTagType(scope.row.status)" size="small">
-                      {{ normalizeStatus(scope.row.status) }}
+                      {{ checkListStatusLabel(scope.row.status) }}
                     </el-tag>
                   </template>
                 </el-table-column>
@@ -169,16 +171,24 @@
                   <template #default="scope">
                     <el-button type="success"
                                size="small"
+                               :disabled="!canApproveItem(scope.row)"
+                               :loading="isActionPending(scope.row, 'approve')"
+                               :title="canApproveItem(scope.row) ? '' : 'All datasheets must be Completed'"
                                @click="handleApprove(props.row, scope.row)">
                       Approve
                     </el-button>
                     <el-button type="primary"
                                size="small"
+                               :disabled="!canReleaseItem(scope.row)"
+                               :loading="isActionPending(scope.row, 'release')"
+                               :title="canReleaseItem(scope.row) ? '' : 'All datasheets must be Approved'"
                                @click="handleRelease(props.row, scope.row)">
                       Release
                     </el-button>
                     <el-button type="danger"
                                size="small"
+                               :disabled="!itemDataSheets(scope.row).length"
+                               :loading="isActionPending(scope.row, 'reject')"
                                @click="handleReject(props.row, scope.row)">
                       Reject
                     </el-button>
@@ -217,7 +227,7 @@
         <el-table-column label="Overall Status" width="150">
           <template #default="{ row }">
             <el-tag :type="overallStatusTagType(row)">
-              {{ deriveOverallStatus(row) }}
+              {{ checkListStatusLabel(deriveOverallStatus(row)) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -261,7 +271,7 @@
           </el-descriptions-item>
           <el-descriptions-item label="Overall Status">
             <el-tag :type="overallStatusTagType(reportEdit)">
-              {{ deriveOverallStatus(reportEdit) }}
+              {{ checkListStatusLabel(deriveOverallStatus(reportEdit)) }}
             </el-tag>
           </el-descriptions-item>
         </el-descriptions>
@@ -315,7 +325,7 @@
                     <el-input v-model="ds.modelKey" placeholder="ModelKey" style="width: 130px" />
                     <el-input v-model="ds.url" placeholder="URL" style="flex: 1" />
                     <el-tag size="small" :type="dataSheetStatusTagType(ds.status)">
-                      {{ normalizeStatus(ds.status) || '-' }}
+                      {{ dataSheetStatusLabel(ds.status) }}
                     </el-tag>
                   </div>
                   <span v-if="!itemDataSheets(item).length">-</span>
@@ -327,9 +337,11 @@
               <el-descriptions-item label="Status">
                 <el-select v-model="item.status" placeholder="">
                   <el-option value="Created" label="Created" />
-                  <el-option value="Validated" label="Validated" />
-                  <el-option value="InProgress" label="InProgress" />
+                  <el-option value="InProgress" label="In Progress" />
                   <el-option value="Completed" label="Completed" />
+                  <el-option value="Approved" label="Approved" />
+                  <el-option value="Released" label="Released" />
+                  <el-option value="Rejected" label="Rejected" />
                 </el-select>
               </el-descriptions-item>
 
@@ -345,6 +357,8 @@
                   <div class="approverConfirmRow">
                     <el-button type="primary"
                                size="small"
+                               :loading="!!dialogPending[`item:${item.itemId}`]"
+                               :disabled="!!dialogPending[`item:${item.itemId}`]"
                                @click="handleItemConfirm(item)">
                       Confirm
                     </el-button>
@@ -360,8 +374,16 @@
         <div class="dialog-footer">
           <!-- 左对齐：3 个动作按钮 -->
           <div class="footer-left">
-            <el-button type="success" @click="handleApproveAll">Approve All</el-button>
-            <el-button type="primary" @click="handleReleaseAll">Release All</el-button>
+            <el-button type="success"
+                       :loading="!!dialogPending['approve-all']"
+                       @click="handleApproveAll">
+              Approve All
+            </el-button>
+            <el-button type="primary"
+                       :loading="!!dialogPending['release-all']"
+                       @click="handleReleaseAll">
+              Release All
+            </el-button>
             <el-button type="warning" @click="handleMerge">Merge</el-button>
           </div>
 
@@ -432,6 +454,8 @@
 
   const userList = ref([])
   const loading = ref(false)
+  /** 行内操作 Loading：key = `${itemId}:${action}`，防止重复点击 */
+  const actionPending = reactive({})
 
   // 编辑
   const reportEdit = ref({
@@ -536,37 +560,57 @@
   }
 
   /* ===================== CheckListStatus 元数据 ===================== */
+  // 与后端 CheckListStatus（同 DataSheetStatus 生命周期部分同名同值）对齐
   const CHECKLIST_STATUS = {
     Created: { order: 0, weight: 0, tag: 'info' },
-    Validated: { order: 1, weight: 25, tag: 'primary' },
-    InProgress: { order: 2, weight: 50, tag: 'warning' },
-    Completed: { order: 3, weight: 100, tag: 'success' },
+    InProgress: { order: 1, weight: 50, tag: 'warning' },
+    Completed: { order: 2, weight: 100, tag: 'success' },
+    Approved: { order: 3, weight: 100, tag: 'primary' },
+    Released: { order: 4, weight: 100, tag: 'success' },
     // Rejected 计 0 分，不改变现有进度条口径
-    Rejected: { order: 4, weight: 0, tag: 'danger' },
+    Rejected: { order: 5, weight: 0, tag: 'danger' },
   }
-  // 下标即后端枚举序号（0 起），Rejected = 4
-  const STATUS_ORDER = ['Created', 'Validated', 'InProgress', 'Completed', 'Rejected']
+  const STATUS_ORDER = ['Created', 'InProgress', 'Completed', 'Approved', 'Released', 'Rejected']
+  // 后端枚举数值与 DataSheetStatus 生命周期值一致：Created=1, InProgress=2, Rejected=3, Completed=4, Released=5, Approved=9
+  const STATUS_BY_NUMBER = {
+    1: 'Created',
+    2: 'InProgress',
+    3: 'Rejected',
+    4: 'Completed',
+    5: 'Released',
+    9: 'Approved',
+  }
+  // 兼容旧状态/旧拼写
+  const STATUS_ALIASES = {
+    validated: 'Approved',
+    inproccess: 'InProgress',
+    inprocess: 'InProgress',
+  }
 
   /**
    * 把状态归一化成枚举名。
-   *
-   * 后端可能把枚举序列化成数字序号（0 起），此时只做字符串大小写匹配会
-   * 原样返回数字，页面上就会显示成 0/1/2/3，所以先按序号还原成名称。
+   * 支持字符串枚举名（含大小写/别名）、后端数值枚举，以及空值。
    *
    * @param {string|number|null} s 原始状态值。
    * @returns {string} 枚举名；无法识别时返回原值的字符串形式。
    */
   function normalizeStatus(s) {
-    // 必须先判空再用 Number：Number('') 与 Number(null) 都会得到 0，
-    // 而 0 本身是合法状态（Created），不能当成空值丢弃
     if (s === null || s === undefined || s === '') return ''
     const n = Number(s)
-    if (Number.isInteger(n) && STATUS_ORDER[n]) return STATUS_ORDER[n]
+    if (Number.isInteger(n) && STATUS_BY_NUMBER[n]) return STATUS_BY_NUMBER[n]
     const lower = String(s).trim().toLowerCase()
+    if (STATUS_ALIASES[lower]) return STATUS_ALIASES[lower]
     return STATUS_ORDER.find(x => x.toLowerCase() === lower) || String(s).trim()
   }
   function statusMeta(s) {
     return CHECKLIST_STATUS[normalizeStatus(s)] || null
+  }
+
+  /** CheckList / ChecklistItem 状态展示文案 */
+  function checkListStatusLabel(s) {
+    const normalized = normalizeStatus(s)
+    if (!normalized) return '-'
+    return normalized === 'InProgress' ? 'In Progress' : normalized
   }
 
   /* ===================== 聚合逻辑 ===================== */
@@ -585,26 +629,33 @@
   function progressStatus(row) {
     const items = row?.items || []
     if (items.length === 0) return undefined
-    const allCompleted = items.every(it => normalizeStatus(it.status) === 'Completed')
-    return allCompleted ? 'success' : undefined
+    // 已完成生命周期（Completed / Approved / Released）均视为进度完成
+    const allFinished = items.every(it =>
+      ['Completed', 'Approved', 'Released'].includes(normalizeStatus(it.status))
+    )
+    return allFinished ? 'success' : undefined
   }
 
+  /**
+   * 推导整单状态，口径与后端 CheckListStatusSyncService / CheckList.RecalculateStatus 保持一致：
+   * - 全部 Rejected → Rejected
+   * - 全部 Released → Released
+   * - 全部 Approved / Released → Approved
+   * - 全部 Completed / Approved / Released → Completed
+   * - 其他混合态 → InProgress
+   */
   function deriveOverallStatus(row) {
     const items = row?.items || []
     if (items.length === 0) {
       return normalizeStatus(row?.status) || 'Created'
     }
-    let minOrder = Infinity
-    let minStatus = 'Created'
-    for (const it of items) {
-      const meta = statusMeta(it.status)
-      if (!meta) continue
-      if (meta.order < minOrder) {
-        minOrder = meta.order
-        minStatus = normalizeStatus(it.status)
-      }
-    }
-    return minStatus
+    const statuses = items.map(it => normalizeStatus(it.status)).filter(Boolean)
+    if (statuses.length === 0) return 'Created'
+    if (statuses.every(s => s === 'Rejected')) return 'Rejected'
+    if (statuses.every(s => s === 'Released')) return 'Released'
+    if (statuses.every(s => s === 'Approved' || s === 'Released')) return 'Approved'
+    if (statuses.every(s => s === 'Completed' || s === 'Approved' || s === 'Released')) return 'Completed'
+    return 'InProgress'
   }
 
   function overallStatusTagType(row) {
@@ -647,20 +698,117 @@
    *
    * 注意与 itemStatusTagType 的区别：这里的 status 来自 dataSheets[].status
    * （Pending / Generating / Success / Failed），而 item 级状态是
-   * Created / Validated / InProgress / Completed，两套元数据不能混用，
+   * Created / InProgress / Completed / Approved / Released / Rejected，两套元数据不能混用，
    * 否则分包状态会全部落到 info 而丢失颜色语义。
    *
    * @param {string} status 分包状态字符串。
    * @returns {string} el-tag 的 type 取值。
    */
+  /**
+   * DataSheetStatus 枚举数值 → 状态名。
+   * 列表接口的 dataSheets[].status 可能返回数值字符串（如 "4" = Completed、
+   * "5" = Released），不能只按字符串名判断，否则按钮会被误禁用。
+   */
+  const DS_STATUS_BY_NUMBER = {
+    0: 'Unknown',
+    1: 'Created',
+    2: 'InProgress',
+    3: 'Rejected',
+    4: 'Completed',
+    5: 'Released',
+    6: 'Pending',
+    7: 'Generating',
+    8: 'Failed',
+    9: 'Approved'
+  }
+
+  const DS_STATUS_NAMES = [
+    'Created', 'InProgress', 'Completed', 'Approved', 'Released',
+    'Rejected', 'Pending', 'Generating', 'Failed', 'Unknown'
+  ]
+
+  const DS_STATUS_ALIASES = {
+    inproccess: 'InProgress',
+    inprocess: 'InProgress',
+    validated: 'Approved',
+    success: 'Completed'
+  }
+
+  /** 把 DataSheet 状态统一归一化为标准状态名（兼容数值/大小写/旧别名） */
+  function normalizeDsStatusName(status) {
+    if (status === null || status === undefined || status === '') return ''
+    const str = String(status).trim()
+    if (!str) return ''
+    const n = Number(str)
+    if (Number.isInteger(n) && DS_STATUS_BY_NUMBER[n]) return DS_STATUS_BY_NUMBER[n]
+    const lower = str.toLowerCase()
+    if (DS_STATUS_ALIASES[lower]) return DS_STATUS_ALIASES[lower]
+    return DS_STATUS_NAMES.find(x => x.toLowerCase() === lower) || str
+  }
+
   function dataSheetStatusTagType(status) {
-    switch (String(status || '').trim().toLowerCase()) {
-      case 'success': return 'success'
-      case 'failed': return 'danger'
-      case 'generating': return 'warning'
-      case 'pending': return 'info'
-      default: return 'info'
+    switch (normalizeDsStatusName(status).toLowerCase()) {
+      case 'completed':
+      case 'released':
+        return 'success'
+      case 'approved':
+        return 'primary'
+      case 'inprogress':
+      case 'generating':
+        return 'warning'
+      case 'rejected':
+      case 'failed':
+        return 'danger'
+      case 'created':
+      case 'pending':
+      default:
+        return 'info'
     }
+  }
+
+  /** DataSheet 标准状态名 → 界面展示文案 */
+  const DATASHEET_STATUS_LABELS = {
+    created: 'Created',
+    inprogress: 'In Progress',
+    completed: 'Completed',
+    approved: 'Approved',
+    released: 'Released',
+    rejected: 'Rejected',
+    pending: 'Pending',
+    generating: 'Generating',
+    failed: 'Failed',
+    unknown: 'Unknown'
+  }
+
+  function dataSheetStatusLabel(status) {
+    const name = normalizeDsStatusName(status)
+    if (!name) return '-'
+    return DATASHEET_STATUS_LABELS[name.toLowerCase()] || name
+  }
+
+  /** DataSheet 状态归一化（小写）用于规则判断 */
+  function normalizeDsStatus(ds) {
+    return normalizeDsStatusName(ds?.status).toLowerCase()
+  }
+
+  /** Approve 可用：该 item 下所有当前 DataSheet 均为 Completed */
+  function canApproveItem(item) {
+    const sheets = itemDataSheets(item)
+    return sheets.length > 0 && sheets.every(ds => normalizeDsStatus(ds) === 'completed')
+  }
+
+  /** Release 可用：该 item 下所有当前 DataSheet 均为 Approved */
+  function canReleaseItem(item) {
+    const sheets = itemDataSheets(item)
+    return sheets.length > 0 && sheets.every(ds => normalizeDsStatus(ds) === 'approved')
+  }
+
+  function actionKey(item, action) {
+    return `${item?.itemId || item?.datasheetId || ''}:${action}`
+  }
+
+  function isActionPending(item, action) {
+    return !!actionPending[actionKey(item, action)]
   }
 
   /**
@@ -677,12 +825,12 @@
 
   function progressSummary(row) {
     const items = row?.items || []
-    const counts = { Created: 0, Validated: 0, InProgress: 0, Completed: 0 }
+    const counts = { Created: 0, InProgress: 0, Completed: 0, Approved: 0, Released: 0, Rejected: 0 }
     for (const it of items) {
       const s = normalizeStatus(it.status)
       if (counts[s] !== undefined) counts[s]++
     }
-    return `${counts.Completed} Completed / ${counts.InProgress} InProgress / ${counts.Validated} Validated / ${counts.Created} Created (total ${items.length})`
+    return `${counts.Completed} Completed / ${counts.Approved} Approved / ${counts.Released} Released / ${counts.InProgress} InProgress / ${counts.Created} Created / ${counts.Rejected} Rejected (total ${items.length})`
   }
 
   /* ===================== 时间范围处理 ===================== */
@@ -804,7 +952,19 @@
   /* ===================== 编辑 ===================== */
   function openEdit(row) {
     const copy = JSON.parse(JSON.stringify(row))
-    copy.items = (copy.items || []).map(it => ({ ...it, _selected: false }))
+    copy.items = (copy.items || []).map(it => {
+      const status = normalizeStatus(it.status)
+      return {
+        ...it,
+        _selected: false,
+        _origStatus: status,
+        status,
+        dataSheets: (Array.isArray(it.dataSheets) ? it.dataSheets : []).map(ds => ({
+          ...ds,
+          status: normalizeDsStatusName(ds.status)
+        }))
+      }
+    })
     reportEdit.value = copy
     editGroupFilter.value = ''
     editDialogOpen.value = true
@@ -816,10 +976,11 @@
 
   async function editDialogConfirm() {
     const dto = {
+      id: reportEdit.value.checklistId,
       checklistId: reportEdit.value.checklistId,
       reportNumber: reportEdit.value.reportNumber,
       status: reportEdit.value.status,
-      items: reportEdit.value.items.map(({ _selected, dataSheets, ...rest }) => {
+      items: reportEdit.value.items.map(({ _selected, _origStatus, dataSheets, ...rest }) => {
         // reportEdit.items 类型被推断为 never[]，显式声明数组以规避新增类型诊断
         const list: any[] = Array.isArray(dataSheets) ? dataSheets : []
         const first: any = list[0]
@@ -832,15 +993,16 @@
     }
     try {
       const res = await request.post('/checklist/update', dto)
-      if (res.data.success) {
+      const ok = res.data?.isSuccess ?? res.data?.success
+      if (ok) {
         ElMessage.success('Update success')
         editDialogOpen.value = false
         await search()
       } else {
-        ElMessage.error(res.data.message || 'Update failed')
+        ElMessage.error(res.data?.error || res.data?.message || 'Update failed')
       }
     } catch (e) {
-      ElMessage.error('Update failed')
+      ElMessage.error(e?.response?.data?.error || 'Update failed')
     }
   }
 
@@ -851,23 +1013,55 @@
   async function handleRelease(parentRow, currentRow) {
     await doItemAction('/checklist/release', parentRow, currentRow, 'Release')
   }
-  async function handleReject(parentRow, currentRow) {
+  async function promptRejectReason() {
     try {
-      const { value } = await ElMessageBox.prompt(
+      const res = await ElMessageBox.prompt(
         'Please input reject reason',
         'Reject',
-        { confirmButtonText: 'Confirm', cancelButtonText: 'Cancel' }
+        {
+          confirmButtonText: 'Confirm',
+          cancelButtonText: 'Cancel',
+          inputPlaceholder: 'Reject reason',
+          inputValidator: v => (v && v.trim()) ? true : 'Reason is required'
+        }
       )
-      if (!value || !value.trim()) {
-        return ElMessage.warning('Reason is required')
-      }
-      await doItemAction('/checklist/reject', parentRow, currentRow, 'Reject', { reason: value })
+      return (res.value || '').trim()
     } catch (e) {
-      // 用户取消
+      return null // 用户取消
     }
   }
 
+  async function handleReject(parentRow, currentRow) {
+    const value = await promptRejectReason()
+    if (value === null) return
+    if (!value) {
+      return ElMessage.warning('Reason is required')
+    }
+    await doItemAction('/checklist/reject', parentRow, currentRow, 'Reject', { reason: value })
+  }
+
+  /** 统一发请求并解析 Result（成功后返回 data，失败抛出 error 文案） */
+  async function postResult(url, payload) {
+    const res = payload === undefined
+      ? await request.post(url)
+      : await request.post(url, payload)
+    const data = res?.data
+    const ok = data?.isSuccess ?? data?.success
+    if (!ok) {
+      throw new Error(data?.error || data?.message || 'Request failed')
+    }
+    return data
+  }
+
+  function errorMessage(e, fallback = 'Request failed') {
+    return e?.response?.data?.error || e?.response?.data?.message || e?.message || fallback
+  }
+
   async function doItemAction(url, parentRow, currentRow, actionName, extra = {}) {
+    const key = actionKey(currentRow, actionName.toLowerCase())
+    if (actionPending[key]) return
+    actionPending[key] = true
+
     const payload = {
       checklistId: parentRow.checklistId,
       checkListItemId: currentRow.itemId,
@@ -877,85 +1071,183 @@
     }
     try {
       const res = await request.post(url, payload)
-      if (res.data.success) {
+      const ok = res.data?.isSuccess ?? res.data?.success
+      if (ok) {
         ElMessage.success(`${actionName} success`)
         await search()
       } else {
-        ElMessage.error(res.data.message || `${actionName} failed`)
+        ElMessage.error(res.data?.error || res.data?.message || `${actionName} failed`)
       }
     } catch (e) {
       console.error(e)
-      ElMessage.error(`An error occurred during ${actionName}`)
+      ElMessage.error(
+        e?.response?.data?.error || e?.response?.data?.message || `An error occurred during ${actionName}`
+      )
+    } finally {
+      actionPending[key] = false
     }
   }
 
   /* ===================== ★ 编辑弹窗内的操作 ===================== */
 
-  /** 单个 item 的 Confirm（右下侧那个）—— 仍走 mock */
+  /** 弹窗内按钮 loading：approve-all / release-all / item:{itemId} */
+  const dialogPending = reactive({})
+
+  function itemDialogPayload(item) {
+    const sheets = itemDataSheets(item)
+    return {
+      checklistId: reportEdit.value.checklistId,
+      checkListItemId: item.itemId || item.checkListItemId,
+      datasheetId: sheets[0]?.dataSheetId || item.datasheetId,
+      userId: authStore?.id,
+    }
+  }
+
+  /** 同步本地弹窗 item / dataSheets 状态与 _origStatus */
+  function applyItemStatusLocal(item, target) {
+    item.status = target
+    item._origStatus = target
+    ;(Array.isArray(item.dataSheets) ? item.dataSheets : []).forEach(ds => {
+      ds.status = target
+    })
+  }
+
+  /**
+   * 按选择的目标状态执行真实后端流转：
+   * Approved → /checklist/approve；Released → /checklist/release；
+   * Rejected → /checklist/reject（需 reason）；Completed → 对各 DataSheet mark-done；
+   * InProgress → 对 Completed 的 DataSheet reopen。
+   */
+  async function applyItemStatusFlow(item, target) {
+    const sheets = itemDataSheets(item)
+
+    if (target === 'Approved') {
+      await postResult('/checklist/approve', itemDialogPayload(item))
+      return
+    }
+    if (target === 'Released') {
+      await postResult('/checklist/release', itemDialogPayload(item))
+      return
+    }
+    if (target === 'Rejected') {
+      const reason = await promptRejectReason()
+      if (reason === null) throw new Error('__CANCELLED__')
+      if (!reason) throw new Error('Reason is required')
+      await postResult('/checklist/reject', { ...itemDialogPayload(item), reason })
+      return
+    }
+    if (target === 'Created') {
+      throw new Error('Cannot change status back to Created')
+    }
+    if (target === 'Completed') {
+      const need = sheets.filter(ds => normalizeDsStatus(ds) === 'inprogress')
+      if (!need.length) throw new Error('All datasheets must be InProgress before Completed')
+      for (const ds of need) {
+        await postResult(`/dataeditor/mark-done/${encodeURIComponent(ds.dataSheetId)}`)
+        ds.status = 'Completed'
+      }
+      return
+    }
+    if (target === 'InProgress') {
+      const need = sheets.filter(ds => normalizeDsStatus(ds) === 'completed')
+      if (!need.length) throw new Error('Only Completed datasheets can be reopened to InProgress')
+      for (const ds of need) {
+        await postResult(`/dataeditor/reopen/${encodeURIComponent(ds.dataSheetId)}`)
+        ds.status = 'InProgress'
+      }
+      return
+    }
+    throw new Error(`Unsupported status: ${target}`)
+  }
+
+  /** 单个 item 的 Confirm：按 Status 选择执行真实状态流转 */
   async function handleItemConfirm(item) {
-    const payload = {
-      checklistId: reportEdit.value.checklistId,
-      checkListItemId: item.itemId,
-      datasheetId: item.datasheetId,
-      userId: authStore?.id,
+    const key = `item:${item.itemId}`
+    if (dialogPending[key]) return
+    const target = normalizeStatus(item.status)
+    const from = normalizeStatus(item._origStatus)
+    if (!target || target === from) {
+      return ElMessage.info('Status unchanged')
     }
-    const res = await mockRequest('/checklist/item-confirm', payload)
-    if (res.success) ElMessage.success('Confirm success')
-    else ElMessage.error(res.message || 'Confirm failed')
+
+    dialogPending[key] = true
+    try {
+      await applyItemStatusFlow(item, target)
+      applyItemStatusLocal(item, target)
+      ElMessage.success(`Status changed to ${checkListStatusLabel(target)}`)
+      await search()
+    } catch (e) {
+      // 失败/取消时回滚本地下拉选择，避免界面显示与后端不一致
+      item.status = from
+      if (e?.message === '__CANCELLED__') return
+      console.error(e)
+      ElMessage.error(errorMessage(e, 'Status update failed'))
+      await search()
+    } finally {
+      dialogPending[key] = false
+    }
   }
 
-  /** Approve All —— 仍走 mock */
+  async function runBatchItemAction(actionName, path, canFn, target, title) {
+    const items = reportEdit.value.items || []
+    if (items.length === 0) return ElMessage.warning('No items')
+
+    const eligible = items.filter(canFn)
+    const skipped = items.length - eligible.length
+    if (eligible.length === 0) {
+      return ElMessage.warning(`No eligible items for ${title}`)
+    }
+
+    try {
+      await ElMessageBox.confirm(
+        skipped > 0
+          ? `${title}: ${eligible.length} eligible item(s) will be processed, ${skipped} item(s) will be skipped. Continue?`
+          : `${title}: ${eligible.length} item(s) will be processed. Continue?`,
+        title,
+        { type: 'warning' }
+      )
+    } catch { return }
+
+    const key = `${actionName}-all`
+    if (dialogPending[key]) return
+    dialogPending[key] = true
+
+    let successCount = 0
+    const errors = []
+    try {
+      for (const item of eligible) {
+        try {
+          await postResult(path, itemDialogPayload(item))
+          applyItemStatusLocal(item, target)
+          successCount++
+        } catch (e) {
+          errors.push(`${item.testItem || item.itemId}: ${errorMessage(e, `${actionName} failed`)}`)
+        }
+      }
+      await search()
+      if (successCount > 0) editDialogOpen.value = false
+    } finally {
+      dialogPending[key] = false
+    }
+
+    if (successCount > 0) {
+      ElMessage.success(`${title}: ${successCount} succeeded${skipped ? `, ${skipped} skipped` : ''}`)
+    }
+    if (errors.length > 0) {
+      ElMessageBox.alert(errors.join('<br/>'), `${title}: ${errors.length} failed`, {
+        dangerouslyUseHTMLString: true
+      })
+    }
+  }
+
+  /** Approve All：逐项调用 /checklist/approve（后端暂无批量接口） */
   async function handleApproveAll() {
-    const items = reportEdit.value.items || []
-    if (items.length === 0) return ElMessage.warning('No items')
-
-    try {
-      await ElMessageBox.confirm(
-        `Approve all ${items.length} items?`,
-        'Approve All',
-        { type: 'warning' }
-      )
-    } catch { return }
-
-    const res = await mockRequest('/checklist/approve-all', {
-      checklistId: reportEdit.value.checklistId,
-      checkListItemIds: items.map(it => it.itemId),
-      userId: authStore?.id,
-    })
-    if (res.success) {
-      ElMessage.success('Approve All success')
-      editDialogOpen.value = false
-      await search()
-    } else {
-      ElMessage.error(res.message || 'Approve All failed')
-    }
+    await runBatchItemAction('approve', '/checklist/approve', canApproveItem, 'Approved', 'Approve All')
   }
 
-  /** Release All —— 仍走 mock */
+  /** Release All：逐项调用 /checklist/release（后端暂无批量接口） */
   async function handleReleaseAll() {
-    const items = reportEdit.value.items || []
-    if (items.length === 0) return ElMessage.warning('No items')
-
-    try {
-      await ElMessageBox.confirm(
-        `Release all ${items.length} items?`,
-        'Release All',
-        { type: 'warning' }
-      )
-    } catch { return }
-
-    const res = await mockRequest('/checklist/release-all', {
-      checklistId: reportEdit.value.checklistId,
-      checkListItemIds: items.map(it => it.itemId),
-      userId: authStore?.id,
-    })
-    if (res.success) {
-      ElMessage.success('Release All success')
-      editDialogOpen.value = false
-      await search()
-    } else {
-      ElMessage.error(res.message || 'Release All failed')
-    }
+    await runBatchItemAction('release', '/checklist/release', canReleaseItem, 'Released', 'Release All')
   }
 
   /**
@@ -1084,15 +1376,6 @@
       console.error(e)
       ElMessage.error('Download failed')
     }
-  }
-
-  /* ===================== mock 请求（保留给 Confirm / Approve All / Release All） ===================== */
-  function mockRequest(url, payload) {
-    // eslint-disable-next-line no-console
-    console.log('[MOCK]', url, payload)
-    return new Promise(resolve => {
-      setTimeout(() => resolve({ success: true, message: 'ok' }), 300)
-    })
   }
 
   /* ===================== 用户列表 ===================== */
