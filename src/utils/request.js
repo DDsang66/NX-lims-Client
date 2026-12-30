@@ -22,6 +22,11 @@ function createAxiosInstance(config) {
     if (accessToken) {
       config.headers['accessToken'] = accessToken;
     }
+    // 当前登录人显示名，供后端自动记录上传人/编辑人兜底
+    const actor = localStorage.getItem('user');
+    if (actor && !config.headers['X-Actor']) {
+      config.headers['X-Actor'] = actor;
+    }
     // ★ 新增：FormData 请求删除默认 Content-Type，让 axios 自动设置 multipart boundary
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type'];

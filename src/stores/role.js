@@ -23,6 +23,7 @@ import FiberWorkSheet from "@/Views/FiberTeam/FiberWorkSheet.vue";
 import ItemConfig from "@/Views/Config/ItemConfig.vue";
 import StandardFamily from "@/Views/Config/StandardFamily.vue";
 import StandardPage from "@/Views/Config/StandardPage.vue";
+import StandardPdfManagement from "@/Views/Config/StandardPdfManagement.vue";
 import BuyerManual from "@/Views/BuyerManual.vue";
 import OrderOverview from "@/Views/OrderOverview.vue";
 import WashLabel from "@/Views/WashLabel/WashLabel.vue";
@@ -34,6 +35,7 @@ import Aatcc201DryingRate from "@/Views/Equipment/Aatcc201DryingRate.vue";
 import YarnCount from "@/Views/Equipment/YarnCount.vue";
 import Mmt from "@/Views/Equipment/Mmt.vue";
 import AbrasionResistance_RotatingDrum from "@/Views/Lab/AbrasionResistance-RotatingDrum.vue";
+import StandardPdf from "@/Views/Lab/StandardPdf.vue";
 import MenuManagement from "@/Views/Config/MenuManagement.vue";
 import StructureConfig from "@/Views/Config/StructureConfig.vue";
 import LogicValidation from "@/Views/Config/LogicValidation.vue";
@@ -82,12 +84,14 @@ const useRoleStore = defineStore('role', {
         { path: 'Mmt', name: 'Mmt', component: Mmt, meta: { title: 'MMT Moisture Management' } },
         { path: 'DataEditor', name: 'DataEditor', component: DataEditor, meta: { title: 'DataEditor', singleton: true } },
         { path: 'LabSchedule', name: 'LabSchedule', component: LabSchedule, meta: { title: 'LabSchedule' } },
+        { path: 'StandardPdf', name: 'StandardPdf', component: StandardPdf, meta: { title: 'Standard PDF' } },
         { path: 'MoistureAnalyzer', name: 'MoistureAnalyzer', component: MoistureAnalyzer, meta: { title: 'Moisture Analyzer' } }
 
       ],
       LabManagement: [{ path: 'ItemConfig', name: 'ItemConfig', component: ItemConfig, meta: { title: 'Test Item Management' } },
       { path: 'StandardFamily', name: 'StandardFamily', component: StandardFamily, meta: { title: 'Standard Family' } },
       { path: 'StandardPage', name: 'StandardPage', component: StandardPage, meta: { title: 'Standard Management' } },
+      { path: 'StandardPdfManagement', name: 'StandardPdfManagement', component: StandardPdfManagement, meta: { title: 'Standard PDF Management' } },
       { path: 'FormulaConfig', name: 'FormulaConfig', component: FormulaConfig, meta: { title: 'Formula Config' } },
       { path: 'RuleConfig', name: 'RuleConfig', component: RuleConfig, meta: { title: 'Rule Config' } },
       { path: 'MenuManagement', name: 'MenuManagement', component: MenuManagement, meta: { title: 'Menu Management' } },

@@ -163,6 +163,9 @@
             <el-menu-item index="/main/FiberWorkSheet">
               <span>Fiber Analysis</span>
             </el-menu-item>
+            <el-menu-item index="/main/StandardPdf">
+              <span>Standard PDF</span>
+            </el-menu-item>
           </el-sub-menu>
 
 
@@ -177,6 +180,9 @@
             </el-menu-item>
             <el-menu-item index="/main/StandardPage">
               <span>Standard Management</span>
+            </el-menu-item>
+            <el-menu-item index="/main/StandardPdfManagement">
+              <span>Standard PDF Management</span>
             </el-menu-item>
             <el-menu-item index="/main/ItemConfig">
               <span>Test Item Management</span>
