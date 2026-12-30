@@ -118,6 +118,16 @@
           </div>
           <el-text v-if="tensionOutOfRange" class="hint block" size="small" type="warning">该 Tex 不在标准表范围内</el-text>
         </el-card>
+
+        <!-- 数据: 历史报告 / 生成报告（照 NF5022 数据卡片） -->
+        <el-card shadow="hover">
+          <template #header>
+            <div class="ctitle"><el-icon><Files /></el-icon>数据</div>
+          </template>
+          <div class="btn-grid">
+            <el-button size="small" @click="historyVisible = true">历史报告</el-button>
+          </div>
+        </el-card>
       </div>
 
       <!-- ==================== 中间按钮 ==================== -->
@@ -200,13 +210,37 @@
         </el-card>
       </div>
     </div>
+
+    <!-- 历史报告列表（照 NF5022/AATCC 历史报告弹窗） -->
+    <el-dialog v-model="historyVisible" title="历史报告文件" width="880px">
+      <el-form size="small" @submit.prevent>
+        <el-form-item label-width="0">
+          <el-input v-model="historyKeyword" clearable placeholder="按报告号筛选" style="width:220px;"/>
+        </el-form-item>
+      </el-form>
+      <el-table :data="filteredHistory" border stripe size="small" style="width:100%;" v-loading="historyLoading">
+        <el-table-column prop="reportNumber" label="报告号" min-width="200"/>
+        <el-table-column label="生成时间" width="180">
+          <template #default="{ row }">{{ ts(row.generatedAt) }}</template>
+        </el-table-column>
+        <el-table-column label="大小" width="100">
+          <template #default="{ row }">{{ (row.sizeBytes / 1024).toFixed(1) }} KB</template>
+        </el-table-column>
+        <el-table-column label="操作" align="center" width="160">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" @click="downloadHistoryFile(row.fileName)">下载</el-button>
+            <el-button size="small" type="danger" @click="deleteHistoryFile(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, inject, onBeforeUnmount, computed, watch } from 'vue'
+import { ref, reactive, inject, onMounted, onBeforeUnmount, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Link, SwitchButton, ScaleToOriginal, Grid, CirclePlus, RefreshLeft, Delete, Download, Printer, Document, Close, Odometer } from '@element-plus/icons-vue'
+import { Connection, Link, SwitchButton, ScaleToOriginal, Grid, CirclePlus, RefreshLeft, Delete, Download, Printer, Document, Close, Odometer, Files } from '@element-plus/icons-vue'
 
 const api = inject('request')
 
@@ -921,7 +955,65 @@ async function doReport() {
     const a = document.createElement('a'); a.href = url; a.download = fileName
     a.style.display = 'none'; document.body.appendChild(a); a.click()
     document.body.removeChild(a); URL.revokeObjectURL(url)
+    loadHistory()   // 新报告已落盘，刷新历史列表
   } catch (e) { ElMessage.error('网络错误: ' + e.message) }
+}
+
+// ---- 历史记录（服务器上已生成的纱支报告文件） ----
+const historyVisible = ref(false)
+const historyKeyword = ref('')
+const historyList = ref([])
+const historyLoading = ref(false)
+
+const filteredHistory = computed(() => {
+  const kw = historyKeyword.value.trim().toLowerCase()
+  if (!kw) return historyList.value
+  return historyList.value.filter(r => (r.reportNumber || '').toLowerCase().includes(kw))
+})
+
+async function loadHistory() {
+  historyLoading.value = true
+  try {
+    const res = await api.get('/YarnCountReport/reports')
+    historyList.value = res.data?.isSuccess ? (res.data.value || []) : []
+  } catch (e) {
+    ElMessage.error('读取历史失败: ' + (e.message || e))
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+function downloadHistoryFile(fileName) {
+  const backendOrigin = new URL(api.defaults.baseURL).origin
+  api.get(`${backendOrigin}/api/YarnCountReport/${encodeURIComponent(fileName)}/download`, { responseType: 'blob' })
+    .then(resp => {
+      const url = URL.createObjectURL(new Blob([resp.data], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }))
+      const a = document.createElement('a'); a.href = url; a.download = fileName
+      a.style.display = 'none'; document.body.appendChild(a); a.click()
+      document.body.removeChild(a); URL.revokeObjectURL(url)
+    })
+    .catch(e => ElMessage.error('下载失败: ' + (e.message || e)))
+}
+
+async function deleteHistoryFile(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除报告「${row.reportNumber}」吗？删除后不可恢复。`,
+      '删除确认', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+  } catch { return }
+
+  try {
+    const res = await api.delete(`/YarnCountReport/reports/${encodeURIComponent(row.fileName)}`)
+    if (!res.data?.isSuccess) { ElMessage.error(res.data?.error || '删除失败'); return }
+    ElMessage.success('已删除')
+    loadHistory()
+  } catch (e) { ElMessage.error('网络错误: ' + (e.message || e)) }
+}
+
+function historyTime(s) {
+  if (!s) return '-'
+  const d = new Date(s)
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 function doPrint() { window.print() }
@@ -929,6 +1021,12 @@ function doPrint() { window.print() }
 // ---- 工具 ----
 function ts(s) { if (!s) return '-'; const d = new Date(s); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` }
 function p(n) { return String(n).padStart(2, '0') }
+
+onMounted(() => {
+  loadHistory()
+})
+
+watch(historyVisible, v => { if (v) loadHistory() })
 
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onUnload)
@@ -944,9 +1042,14 @@ onBeforeUnmount(() => {
    这里只留本页特有的类。 */
 
 /* 左右侧列 —— 左列要放得下五段式试样编号(36+66+58+64+52=276px), 比宽重要。
-   两列各自滚动: 右列两张卡(录入 + 13 行网格)在矮屏上会超过一屏, 没有 overflow
-   就会被 .main 的 height:100% 裁掉尾巴。 */
-.left { width: 320px; display: flex; flex-direction: column; justify-content: center; gap: 12px; flex-shrink: 0; overflow-y: auto; }
+   左列 4 张卡按内容自然高度始终全部展示, 不参与 flex 收缩、不出现内部滚动条;
+   一屏高度有限, 左列卡片/表单/间距整体收紧, 保证四张卡都落在 .main 高度内。
+   右列两张卡(录入 + 13 行网格)在矮屏上会超过一屏, 保留 overflow-y 滚动。 */
+.left { width: 320px; display: flex; flex-direction: column; justify-content: safe center; gap: 8px; flex-shrink: 0; overflow: visible; }
+.left > .el-card { flex: none; }
+.left :deep(.el-card__header) { padding: 6px 10px; }
+.left :deep(.el-card__body) { padding: 8px 10px; }
+.left :deep(.el-form-item) { margin-bottom: 4px; }
 .right { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-y: auto; }
 
 /* 卡片标题(el-card__header 自带内边距与下边框, 所以这里不要 margin-bottom) */
@@ -963,10 +1066,10 @@ onBeforeUnmount(() => {
 .tn-expr { font-size: 11px; color: #909399; font-family: Consolas, monospace; }
 
 /* 连接状态: 两行 tag 竖排(st 自己撑满一行, 不靠卡片的 flex 列) */
-.st { margin-top: 8px; display: flex; align-items: center; }
+.st { margin-top: 4px; display: flex; align-items: center; }
 
 /* 质量框: 框壳保留(琥珀虚线=手输, 绿实线=天平正在读数), 框里的大数字交给 el-statistic */
-.wtbox { padding: 12px; border-radius: 8px; text-align: center; min-height: 56px; display: flex; align-items: center; justify-content: center; background: #fdf6ec; border: 1px dashed #e6a23c; transition: all .25s; }
+.wtbox { padding: 8px; border-radius: 8px; text-align: center; min-height: 46px; display: flex; align-items: center; justify-content: center; background: #fdf6ec; border: 1px dashed #e6a23c; transition: all .25s; }
 .wtbox.live { background: #f0f9eb; border: 2px solid #67c23a; }
 .wtval { font-size: 30px; font-weight: 700; font-family: 'Consolas', 'Courier New', monospace; color: #1f3d2b; }
 .wtstat :deep(.el-statistic__content) { font-size: 30px; font-weight: 700; font-family: 'Consolas', 'Courier New', monospace; color: #1f3d2b; }
@@ -1022,4 +1125,8 @@ onBeforeUnmount(() => {
 .delx { color: #f56c6c; height: auto; padding: 0 1px; margin-left: 1px; }
 .delx .el-icon { font-size: 14px; }
 .delx:hover { color: #d9363e; }
+
+.btn-grid { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.btn-grid .el-button { margin: 0; }
+.history-table { margin-top: 6px; }
 </style>
