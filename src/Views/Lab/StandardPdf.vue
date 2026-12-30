@@ -13,10 +13,6 @@
               @keyup.enter="fetchList"
             />
           </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :icon="Search" @click="fetchList">查询</el-button>
-            <el-button :icon="Refresh" @click="resetSearch">重置</el-button>
-          </el-form-item>
         </el-form>
       </div>
 
@@ -173,7 +169,6 @@
 
 <script setup>
   import { computed, inject, onMounted, onUnmounted, reactive, ref } from 'vue';
-  import { Search, Refresh } from '@element-plus/icons-vue';
   import { ElMessage } from 'element-plus';
   import { API_BASE } from '@/utils/config.js';
   import { onStandardPdfChanged } from '@/utils/standardPdfEvents.js';
@@ -215,11 +210,6 @@
     } finally {
       loading.value = false;
     }
-  }
-
-  function resetSearch() {
-    form.keyword = '';
-    fetchList();
   }
 
   const detailVisible = ref(false);

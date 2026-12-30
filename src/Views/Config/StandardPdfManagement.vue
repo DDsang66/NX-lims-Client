@@ -13,10 +13,6 @@
               @keyup.enter="fetchList"
             />
           </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :icon="Search" @click="fetchList">查询</el-button>
-            <el-button :icon="Refresh" @click="resetSearch">重置</el-button>
-          </el-form-item>
           <el-form-item style="flex: 1; margin-right: 0; text-align: right;">
             <el-button type="primary" :icon="Upload" @click="openUpload()">上传标准 PDF</el-button>
           </el-form-item>
@@ -275,7 +271,7 @@
 
 <script setup>
   import { computed, inject, nextTick, onMounted, reactive, ref } from 'vue';
-  import { Search, Refresh, Upload, UploadFilled } from '@element-plus/icons-vue';
+  import { Upload, UploadFilled } from '@element-plus/icons-vue';
   import { ElMessage } from 'element-plus';
   import { API_BASE } from '@/utils/config.js';
   import { notifyStandardPdfChanged } from '@/utils/standardPdfEvents.js';
@@ -319,11 +315,6 @@
     } finally {
       loading.value = false;
     }
-  }
-
-  function resetSearch() {
-    form.keyword = '';
-    fetchList();
   }
 
   // ==================== 上传 ====================
